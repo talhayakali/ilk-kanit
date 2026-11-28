@@ -1,0 +1,22 @@
+# Defaults for the LLM layer. Override the model with ILK_LLM_MODEL.
+# Prices: USD per 1M tokens, paid tier, from Google's model page (checked 2026-11-28).
+# Output price includes thinking tokens.
+
+[llm]
+model = "gemini-3.1-flash-lite"
+budget_usd = 1.00          # per process; override with ILK_LLM_BUDGET_USD
+max_output_tokens = 4096   # hard cap per call; requests above it are refused
+log_path = "var/llm_calls.jsonl"
+
+[pricing."gemini-3.1-flash-lite"]
+input_per_mtok = 0.25
+output_per_mtok = 1.50
+
+[pricing."gemini-3.5-flash-lite"]
+input_per_mtok = 0.30
+output_per_mtok = 2.50
+
+# Used for models not listed above, so estimates err on the expensive side.
+[pricing.unknown]
+input_per_mtok = 2.00
+output_per_mtok = 12.00
