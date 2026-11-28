@@ -142,38 +142,14 @@ TIME_PHRASES = (
     re.compile(rf"\bbir\s+({TR_TIME_UNITS})\w*"),
     re.compile(rf"\b(one|a|an|single)\s+({EN_TIME_UNITS})s?\b"),
 )
-# Suffixes allowed after a forbidden term of 3 letters or fewer ("gün" -> "günü",
-# but not "güncel"). Longer terms match any continuation ("saat" -> "saatlerce").
-SHORT_TERM_SUFFIXES = frozenset(
-    [
-        "u",
-        "i",
-        "e",
-        "a",
-        "de",
-        "da",
-        "den",
-        "dan",
-        "te",
-        "ta",
-        "ten",
-        "tan",
-        "ler",
-        "lar",
-        "lu",
-        "lik",
-        "luk",
-        "un",
-        "in",
-        "ne",
-        "na",
-        "nde",
-        "nda",
-        "s",
-        "es",
-        "ly",
-    ]
-)
+# Suffixes allowed after a forbidden term of 3 letters or fewer ("gün" -> "günü", but
+# not "güncel" or "güneş"). Longer terms match any continuation ("saat" -> "saatlerce").
+SHORT_TERM_SUFFIXES: dict[str, frozenset[str]] = {
+    "tr": frozenset(
+        "u i e a de da den dan te ta ten tan ler lar lu lik luk un in ne na nde nda".split()
+    ),
+    "en": frozenset("s es ly ed d".split()),
+}
 
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _MARKDOWN_RE = re.compile(
@@ -258,12 +234,13 @@ def _is_tr_number(token: str) -> bool:
     return False
 
 
-def _term_hits(token: str, term: str) -> bool:
+def _term_hits(token: str, term: str, lang: str) -> bool:
     if token == term:
         return True
     if len(term) >= 4:
         return token.startswith(term)
-    return token.startswith(term) and token[len(term) :] in SHORT_TERM_SUFFIXES
+    suffixes = SHORT_TERM_SUFFIXES.get(lang, frozenset())
+    return token.startswith(term) and token[len(term) :] in suffixes
 
 
 def check_story(
@@ -303,7 +280,7 @@ def check_story(
             if token in EN_NUMBER_WORDS or (lang == "tr" and _is_tr_number(token)):
                 violations.append(Violation(name, "number_word", token))
             for term in single_terms:
-                if _term_hits(token, term):
+                if _term_hits(token, term, lang):
                     violations.append(Violation(name, "forbidden_term", term))
         for phrase in phrase_terms:
             if re.search(rf"\b{re.escape(phrase)}", folded):

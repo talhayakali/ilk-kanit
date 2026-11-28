@@ -156,3 +156,9 @@ def test_empty_rejected() -> None:
 
 def test_language_problem_short_text_not_judged() -> None:
     assert language_problem("Star Pitch", "tr") is None
+
+
+def test_short_term_suffixes_are_language_specific() -> None:
+    # "güneş" (sun) must not hit the forbidden "gün" via the English plural suffix "-es".
+    assert "forbidden_term" not in rules(f"{CLEAN_TR} Sahaya güneş vuruyor.")
+    assert "forbidden_term" in rules(f"{CLEAN_EN} It is busy most days.", "en")
