@@ -48,13 +48,16 @@ _BILLING_MARKERS = (
 
 
 def is_billing_error(status: int | None, text: str) -> bool:
-    """402, or any client error whose message is about billing / prepaid credits."""
+    """402; a 429 only for OpenAI-style ``insufficient_quota`` (other 429s are rate limits,
+    even when the message links to a billing page); any other 4xx whose message is about
+    billing or prepaid credits."""
+    lowered = text.lower()
     if status == 402:
         return True
+    if status == 429:
+        return "insufficient_quota" in lowered
     return (
-        status is not None
-        and 400 <= status < 500
-        and any(m in text.lower() for m in _BILLING_MARKERS)
+        status is not None and 400 <= status < 500 and any(m in lowered for m in _BILLING_MARKERS)
     )
 
 
