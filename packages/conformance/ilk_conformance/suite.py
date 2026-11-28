@@ -9,9 +9,29 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 SUITE_VERSION = "1"
+
+
+def schema_path() -> Path:
+    """Location of ``suite.schema.json`` (installed wheel or source checkout)."""
+    here = Path(__file__).resolve().parent
+    for candidate in (here / "schema", here.parent / "schema"):
+        path = candidate / "suite.schema.json"
+        if path.is_file():
+            return path
+    raise FileNotFoundError("suite.schema.json not found")
+
+
+def load_schema() -> dict[str, Any]:
+    data = json.loads(schema_path().read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SuiteError("schema must be a JSON object")
+    return data
+
+
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
 

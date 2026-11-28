@@ -133,3 +133,10 @@ def test_model_serializes_like_schema() -> None:
         "uses_token": True,
         "expect": {"status": 201, "capture": {"id": "/id"}},
     }
+
+
+def test_schema_path_helper() -> None:
+    from ilk_conformance.suite import load_schema, schema_path
+
+    assert schema_path().name == "suite.schema.json"
+    assert load_schema() == SCHEMA
