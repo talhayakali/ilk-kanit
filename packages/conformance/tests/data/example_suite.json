@@ -1,0 +1,40 @@
+{
+  "suite_version": "1",
+  "template_id": "YZM-01",
+  "template_version": "0.1.0",
+  "seed": 1234,
+  "test_token_header": "X-Test-Token",
+  "categories": [
+    {"id": "slot_listing", "weight": 85, "critical": false},
+    {"id": "concurrency", "weight": 15, "critical": true}
+  ],
+  "scenarios": [
+    {
+      "id": "slots_list_003",
+      "category": "slot_listing",
+      "steps": [
+        {"type": "request", "method": "POST", "path": "/__test__/reset", "uses_token": true,
+         "expect": {"status": 204}},
+        {"type": "request", "method": "POST", "path": "/__test__/clock", "uses_token": true,
+         "body": {"now": "2027-01-04T09:13"}, "expect": {"status": 204}},
+        {"type": "request", "method": "GET", "path": "/slots?date=2027-01-05&resource_id=1",
+         "expect": {"status": 200, "json_equals_at": {"/slots": ["09:00", "10:30"]}}},
+        {"type": "request", "method": "DELETE", "path": "/bookings/{{b1}}?user_id=u1",
+         "expect": {"status": 204}}
+      ]
+    },
+    {
+      "id": "concurrency_same_slot_001",
+      "category": "concurrency",
+      "steps": [
+        {"type": "concurrent", "parallelism": 3,
+         "requests": [
+           {"method": "POST", "path": "/bookings", "body": {"user_id": "c0", "resource_id": 1, "start": "2027-01-06T10:30"}},
+           {"method": "POST", "path": "/bookings", "body": {"user_id": "c1", "resource_id": 1, "start": "2027-01-06T10:30"}},
+           {"method": "POST", "path": "/bookings", "body": {"user_id": "c2", "resource_id": 1, "start": "2027-01-06T10:30"}}
+         ],
+         "expect_group": {"status_counts": {"201": 1, "409": 2}}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+[project]
+name = "ilk-conformance"
+version = "0.1.0"
+description = "Template-agnostic black-box HTTP conformance runner for Ilk Kanit (SSRF-protected)."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+ilk-conformance = "ilk_conformance.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "mypy>=1.10",
+    "ruff>=0.5",
+    "jsonschema>=4.20",
+    "types-jsonschema>=4.20",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ilk_conformance"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schema/suite.schema.json" = "ilk_conformance/schema/suite.schema.json"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["ilk_conformance", "tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S310"]
