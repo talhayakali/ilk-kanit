@@ -162,3 +162,17 @@ def test_short_term_suffixes_are_language_specific() -> None:
     # "güneş" (sun) must not hit the forbidden "gün" via the English plural suffix "-es".
     assert "forbidden_term" not in rules(f"{CLEAN_TR} Sahaya güneş vuruyor.")
     assert "forbidden_term" in rules(f"{CLEAN_EN} It is busy most days.", "en")
+
+
+def test_cross_language_number_words_except_homographs() -> None:
+    # Turkish "seven" means "who loves"; English "on"/"bin" are ordinary words.
+    assert "number_word" not in rules(f"{CLEAN_TR} Maç yapmayı seven gençler gelir.")
+    assert "number_word" not in rules(f"{CLEAN_EN} Players turn on the lights near the bin.", "en")
+    # Other cross-language number words are still caught.
+    assert "number_word" in rules(f"{CLEAN_TR} Sahada three kale var.")
+    assert "number_word" in rules(f"{CLEAN_EN} There are iki goals.", "en")
+
+
+def test_english_one_is_not_a_turkish_number_with_suffix() -> None:
+    # Like Turkish "bir", English "one" is not banned on its own ("one of the oldest").
+    assert "number_word" not in rules(f"{CLEAN_EN} It is one of the oldest pitches.", "en")

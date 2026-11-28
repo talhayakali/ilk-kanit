@@ -136,6 +136,11 @@ EN_NUMBER_WORDS = frozenset(
         "thrice",
     ]
 )
+# Number words of the other language that are ordinary words in this language.
+HOMOGRAPHS: dict[str, frozenset[str]] = {
+    "tr": frozenset({"seven"}),  # Turkish "seven" = "who loves"
+    "en": frozenset({"on", "bin"}),  # English "on", "bin"
+}
 TR_TIME_UNITS = "saniye|dakika|saat|gun|hafta|ay|yil"
 EN_TIME_UNITS = "second|minute|hour|day|week|month|year|fortnight"
 TIME_PHRASES = (
@@ -234,6 +239,15 @@ def _is_tr_number(token: str) -> bool:
     return False
 
 
+def _is_number_word(token: str, lang: str) -> bool:
+    """This language's number words (Turkish with suffixes), plus the other language's
+    as exact words, except its homographs in this language."""
+    homographs = HOMOGRAPHS.get(lang, frozenset())
+    if lang == "tr":
+        return _is_tr_number(token) or (token in EN_NUMBER_WORDS and token not in homographs)
+    return token in EN_NUMBER_WORDS or (token in TR_NUMBER_WORDS and token not in homographs)
+
+
 def _term_hits(token: str, term: str, lang: str) -> bool:
     if token == term:
         return True
@@ -277,7 +291,7 @@ def check_story(
             violations.append(Violation(name, "markdown", "markdown, HTML or URL"))
         folded = fold_for_matching(text)
         for token in _words(text):
-            if token in EN_NUMBER_WORDS or (lang == "tr" and _is_tr_number(token)):
+            if _is_number_word(token, lang):
                 violations.append(Violation(name, "number_word", token))
             for term in single_terms:
                 if _term_hits(token, term, lang):
