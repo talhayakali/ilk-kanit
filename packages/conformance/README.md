@@ -12,14 +12,15 @@ Expectations on a response (all optional, combinable): `status`, `error_code` (t
 
 Scoring: category score = passed / total scenarios; total = Σ weight × category score (weights sum to 100). A failed scenario in a `critical` category is listed in `critical_failed`.
 
-Reports have two views: `public_view` (for the candidate: category scores only) and `internal_view` (for the platform: failing step, request, expected and actual response, body truncated to 2 KB).
+No request is ever retried ([ADR 0009](../../docs/adr/0009-no-step-level-retries-inconclusive-runs.md)). A scenario ends as `pass`, `fail` (the server answered, but wrongly) or `error` (no usable answer: refused, reset, timeout, TLS failure, or not run after a budget ran out). If errors exceed 5% of scenarios (`--max-error-rate`), the run is `inconclusive` and gets no score; below that, errors count as failures. `--max-suite-attempts N` (default 1) re-runs the *whole* suite after an inconclusive run. CLI exit codes: 0 completed, 2 usage/target error, 3 inconclusive.
+
+Reports have two views: `public_view` (for the candidate: status, category scores and error counts only) and `internal_view` (for the platform: failing step, request, expected and actual response, body truncated to 2 KB).
 
 ## Safety
 
 - `https://` on port 443 only; `http://` and other ports only with `--allow-insecure-localhost` for `127.0.0.1`/`localhost`.
-- Every request resolves the host and refuses private, loopback, link-local, multicast, reserved, unspecified, CGNAT and other non-global addresses (including IPv4-mapped IPv6).
+- The host is resolved once per run; if any address is private, loopback, link-local, multicast, reserved, unspecified, CGNAT, NAT64, 6to4-embedded-private or otherwise non-global (including IPv4-mapped IPv6), the run is refused. Otherwise one vetted IP is pinned and every request connects to it; TLS (SNI + certificate) and `Host` still use the hostname. Proxy environment variables are ignored.
 - No redirects. Defaults: 5 s per request, 120 s per suite, 1,000 requests, 256 KB per response, 16 concurrent connections.
-- Known limitation: no DNS-rebinding protection yet (ADR 0008).
 
 ## Usage
 

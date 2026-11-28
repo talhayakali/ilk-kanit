@@ -20,6 +20,7 @@ class Reply:
     headers: dict[str, str] = field(default_factory=dict)
     delay: float = 0.0
     trickle: float = 0.0  # seconds between single bytes of the raw response
+    drop: bool = False  # close the connection without sending any response
 
 
 @dataclass
@@ -74,6 +75,11 @@ def serve(app: FakeApp, tls: ssl.SSLContext | None = None) -> Iterator[str]:
                 app.seen.append(seen)
             route = app.routes.get((self.command, self.path))
             reply = route(seen) if route else Reply(404, {"error": "NOT_FOUND"})
+            if reply.drop:
+                self.close_connection = True
+                with suppress(OSError):
+                    self.connection.shutdown(2)
+                return
             if reply.delay:
                 time.sleep(reply.delay)
             payload = (

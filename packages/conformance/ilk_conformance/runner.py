@@ -1,7 +1,17 @@
 """Run a suite against a base URL and score it per category.
 
-Each scenario runs its steps in order; the first failing step fails the scenario and
+Each scenario runs its steps in order; the first failing step ends the scenario and
 skips the rest of it. Variables captured in a scenario are local to it.
+
+No request is ever retried (ADR 0009). A scenario ends as:
+- ``pass``;
+- ``fail``: the server answered, but not as expected;
+- ``error``: no usable answer (connection refused or reset, timeout, TLS failure,
+  or not run because a suite budget ran out).
+If errors exceed ``max_error_rate`` of all scenarios the run is ``inconclusive`` and
+gets no score. Otherwise errors count as failures. The caller may opt in to running
+the whole suite again (``max_suite_attempts``); every scenario starts from reset +
+clock, so a fresh attempt is safe.
 """
 
 from __future__ import annotations
@@ -73,6 +83,9 @@ class Response:
             raise StepFailed("response body is not JSON") from None
 
 
+DEFAULT_MAX_ERROR_RATE = 0.05
+
+
 @dataclass
 class CategoryResult:
     id: str
@@ -80,6 +93,7 @@ class CategoryResult:
     critical: bool
     passed: int = 0
     total: int = 0
+    errors: int = 0  # scenarios that ended in a transport error (counted as not passed)
 
     @property
     def score(self) -> float:
@@ -95,6 +109,19 @@ class Failure:
     request: dict[str, Any] | None = None
     expected: dict[str, Any] | None = None
     actual: dict[str, Any] | None = None
+    kind: str = "fail"  # "fail" (wrong answer) or "error" (no usable answer)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scenario_id": self.scenario_id,
+            "category": self.category,
+            "kind": self.kind,
+            "step_index": self.step_index,
+            "message": self.message,
+            "request": self.request,
+            "expected": self.expected,
+            "actual": self.actual,
+        }
 
 
 @dataclass
@@ -102,13 +129,35 @@ class Report:
     template_id: str
     template_version: str
     categories: list[CategoryResult]
-    failures: list[Failure] = field(default_factory=list)
+    failures: list[Failure] = field(default_factory=list)  # both kinds, in run order
     request_count: int = 0
     duration_seconds: float = 0.0
     aborted: str | None = None
+    max_error_rate: float = DEFAULT_MAX_ERROR_RATE
+    attempts: int = 1
 
     @property
-    def total_score(self) -> float:
+    def scenario_count(self) -> int:
+        return sum(c.total for c in self.categories)
+
+    @property
+    def error_count(self) -> int:
+        return sum(c.errors for c in self.categories)
+
+    @property
+    def error_rate(self) -> float:
+        return self.error_count / self.scenario_count if self.scenario_count else 0.0
+
+    @property
+    def status(self) -> str:
+        """``completed`` or ``inconclusive`` (too many transport errors to judge)."""
+        return "inconclusive" if self.error_rate > self.max_error_rate else "completed"
+
+    @property
+    def total_score(self) -> float | None:
+        """0-100, or None when the run is inconclusive (no score is given)."""
+        if self.status != "completed":
+            return None
         return round(sum(c.weight * c.score for c in self.categories), 2)
 
     @property
@@ -126,39 +175,33 @@ class Report:
         return {
             "template_id": self.template_id,
             "template_version": self.template_version,
+            "status": self.status,
             "total_score": self.total_score,
             "categories": [
                 {
                     "id": c.id,
                     "passed": c.passed,
                     "total": c.total,
+                    "errors": c.errors,
                     "score": round(c.score, 4),
                 }
                 for c in self.categories
             ],
             "critical_failed": self.critical_failed,
             "duration_seconds": round(self.duration_seconds, 3),
-            "completed": self.aborted is None,
         }
 
     def internal_view(self) -> dict[str, Any]:
         """Platform-only detail for debugging and review."""
         return {
             **self.public_view(),
+            "attempts": self.attempts,
             "aborted": self.aborted,
             "request_count": self.request_count,
-            "failures": [
-                {
-                    "scenario_id": f.scenario_id,
-                    "category": f.category,
-                    "step_index": f.step_index,
-                    "message": f.message,
-                    "request": f.request,
-                    "expected": f.expected,
-                    "actual": f.actual,
-                }
-                for f in self.failures
-            ],
+            "error_rate": round(self.error_rate, 4),
+            "max_error_rate": self.max_error_rate,
+            "failures": [f.to_dict() for f in self.failures if f.kind == "fail"],
+            "errors": [f.to_dict() for f in self.failures if f.kind == "error"],
         }
 
 
@@ -350,7 +393,7 @@ def _run_request_step(
 
 def _run_concurrent_step(
     session: _Session, step: ConcurrentStep, variables: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, int]]:
+) -> tuple[dict[str, Any], dict[str, int], list[str]]:
     prepared = [
         (r, substitute_path(r.path, variables), substitute(r.body, variables))
         for r in step.requests
@@ -392,44 +435,42 @@ def _run_concurrent_step(
         key = str(r.status) if r.status is not None and r.error is None else "error"
         counts[key] = counts.get(key, 0) + 1
     sent = {"concurrent": [{"method": r.method, "path": p, "body": b} for r, p, b in prepared]}
-    return sent, counts
+    transport_errors = [r.error or "no response" for r in responses if r.status is None]
+    return sent, counts, transport_errors
 
 
-def run_suite(
+def _run_once(
     suite: Suite,
-    base_url: str,
-    *,
+    pinned: PinnedTarget,
     token: str | None,
-    limits: Limits | None = None,
-    allow_insecure_localhost: bool = False,
-    resolver: Resolver = system_resolver,
-    ssl_context: ssl.SSLContext | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    limits: Limits,
+    ssl_context: ssl.SSLContext,
+    clock: Callable[[], float],
+    max_error_rate: float,
 ) -> Report:
-    """Run ``suite`` against ``base_url``.
-
-    The host is resolved exactly once; every address is vetted and one is pinned for
-    the whole run (ADR 0008). Raises ``TargetRefused`` before sending anything if the
-    target is not allowed. ``resolver`` and ``ssl_context`` are injectable for tests.
-    """
-    limits = limits or Limits()
-    if token is not None and not _TOKEN_RE.fullmatch(token):
-        # Never echo the token: it would end up in logs and tracebacks.
-        raise ValueError("test token must be non-empty visible ASCII (no spaces or control chars)")
-    target = parse_target(base_url, allow_insecure_localhost=allow_insecure_localhost)
-    pinned = resolve_and_pin(target, resolver)
-    context = ssl_context or default_ssl_context()
-    session = _Session(pinned, token, suite.test_token_header, limits, context, clock)
+    session = _Session(pinned, token, suite.test_token_header, limits, ssl_context, clock)
     results = {c.id: CategoryResult(c.id, c.weight, c.critical) for c in suite.categories}
-    report = Report(suite.template_id, suite.template_version, list(results.values()))
+    report = Report(
+        suite.template_id,
+        suite.template_version,
+        list(results.values()),
+        max_error_rate=max_error_rate,
+    )
 
     for scenario in suite.scenarios:
         result = results[scenario.category]
         result.total += 1
         if report.aborted is not None:
             report.failures.append(
-                Failure(scenario.id, scenario.category, 0, f"not run: {report.aborted}")
+                Failure(
+                    scenario.id,
+                    scenario.category,
+                    0,
+                    f"not run: {report.aborted}",
+                    kind="error",
+                )
             )
+            result.errors += 1
             continue
         variables: dict[str, Any] = {}
         failure: Failure | None = None
@@ -453,11 +494,24 @@ def run_suite(
                                 "error": resp.error,
                                 "body": _truncate(resp.body),
                             },
+                            kind="error" if resp.status is None else "fail",
                         )
                 else:
-                    sent, counts = _run_concurrent_step(session, step, variables)
+                    sent, counts, transport_errors = _run_concurrent_step(session, step, variables)
                     want = {k: v for k, v in step.status_counts.items() if v}
-                    if counts != want:
+                    if transport_errors:
+                        failure = Failure(
+                            scenario.id,
+                            scenario.category,
+                            index,
+                            f"{len(transport_errors)} request(s) got no response: "
+                            + transport_errors[0],
+                            sent,
+                            {"status_counts": want},
+                            {"status_counts": counts},
+                            kind="error",
+                        )
+                    elif counts != want:
                         failure = Failure(
                             scenario.id,
                             scenario.category,
@@ -474,15 +528,68 @@ def run_suite(
             except _Abort as exc:
                 report.aborted = exc.reason
                 failure = Failure(
-                    scenario.id, scenario.category, index, f"aborted: {exc.reason}", sent
+                    scenario.id,
+                    scenario.category,
+                    index,
+                    f"aborted: {exc.reason}",
+                    sent,
+                    kind="error",
                 )
             if failure is not None:
                 break
         if failure is None:
             result.passed += 1
         else:
+            if failure.kind == "error":
+                result.errors += 1
             report.failures.append(failure)
 
     report.request_count = session.request_count
     report.duration_seconds = clock() - session.started
+    return report
+
+
+def run_suite(
+    suite: Suite,
+    base_url: str,
+    *,
+    token: str | None,
+    limits: Limits | None = None,
+    allow_insecure_localhost: bool = False,
+    resolver: Resolver = system_resolver,
+    ssl_context: ssl.SSLContext | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    max_error_rate: float = DEFAULT_MAX_ERROR_RATE,
+    max_suite_attempts: int = 1,
+) -> Report:
+    """Run ``suite`` against ``base_url``.
+
+    The host is resolved exactly once; every address is vetted and one is pinned for
+    the whole call, all attempts included (ADR 0008). Raises ``TargetRefused`` before
+    sending anything if the target is not allowed. ``resolver`` and ``ssl_context`` are
+    injectable for tests.
+
+    Requests are never retried (ADR 0009). If a run is ``inconclusive`` and
+    ``max_suite_attempts`` > 1, the *whole* suite runs again; the returned report is
+    the last attempt, with ``attempts`` set.
+    """
+    limits = limits or Limits()
+    if token is not None and not _TOKEN_RE.fullmatch(token):
+        # Never echo the token: it would end up in logs and tracebacks.
+        raise ValueError("test token must be non-empty visible ASCII (no spaces or control chars)")
+    if max_suite_attempts < 1:
+        raise ValueError("max_suite_attempts must be >= 1")
+    if not 0.0 <= max_error_rate <= 1.0:
+        raise ValueError("max_error_rate must be between 0 and 1")
+    target = parse_target(base_url, allow_insecure_localhost=allow_insecure_localhost)
+    pinned = resolve_and_pin(target, resolver)
+    context = ssl_context or default_ssl_context()
+    report: Report | None = None
+    for attempt in range(1, max_suite_attempts + 1):
+        report = _run_once(suite, pinned, token, limits, context, clock, max_error_rate)
+        report.attempts = attempt
+        if report.status == "completed":
+            break
+    if report is None:  # unreachable: at least one attempt runs
+        raise RuntimeError("no attempt ran")
     return report

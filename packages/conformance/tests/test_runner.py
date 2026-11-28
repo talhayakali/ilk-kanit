@@ -212,13 +212,19 @@ def test_public_view_leaks_nothing(url: str) -> None:
     assert set(report.public_view()) == {
         "template_id",
         "template_version",
+        "status",
         "total_score",
         "categories",
         "critical_failed",
         "duration_seconds",
-        "completed",
     }
-    assert set(report.public_view()["categories"][0]) == {"id", "passed", "total", "score"}
+    assert set(report.public_view()["categories"][0]) == {
+        "id",
+        "passed",
+        "total",
+        "errors",
+        "score",
+    }
 
 
 def test_internal_view_details_and_truncation(app: FakeApp, url: str) -> None:
@@ -250,7 +256,8 @@ def test_request_timeout(app: FakeApp, url: str) -> None:
     t0 = time.monotonic()
     report = run(suite, url, limits=Limits(request_timeout=0.2))
     assert time.monotonic() - t0 < 0.9
-    assert report.total_score == 0.0
+    assert report.status == "inconclusive" and report.total_score is None
+    assert report.failures[0].kind == "error"
     assert "timed out" in report.failures[0].message.lower()
 
 
@@ -272,7 +279,8 @@ def test_request_cap_stops_suite(app: FakeApp, url: str) -> None:
     assert len(app.seen) == 3
     assert report.request_count == 3
     assert report.category("main").passed == 1
-    assert report.public_view()["completed"] is False
+    assert report.category("main").errors == 3  # one aborted, two not run
+    assert report.status == "inconclusive"
 
 
 def test_default_request_cap_is_1000(app: FakeApp, url: str) -> None:
@@ -308,7 +316,8 @@ def test_time_budget_stops_suite(app: FakeApp, url: str) -> None:
 def test_connection_refused_is_step_failure() -> None:
     suite = one_category_suite(scenario("s1", get("/item", Expect(status=200))))
     report = run_suite(suite, "http://127.0.0.1:9", token=TOKEN, allow_insecure_localhost=True)
-    assert report.total_score == 0.0
+    assert report.status == "inconclusive" and report.total_score is None
+    assert report.failures[0].kind == "error"
     assert report.failures[0].actual is not None
     assert report.failures[0].actual["status"] is None
 
@@ -325,7 +334,7 @@ def test_trickled_body_is_cut_by_wall_clock_timeout(app: FakeApp, url: str) -> N
         limits=Limits(request_timeout=0.5),
     )
     assert time.monotonic() - t0 < 1.5
-    assert report.total_score == 0.0
+    assert report.status == "inconclusive"
     assert "timed out" in report.failures[0].message.lower()
 
 
@@ -350,7 +359,8 @@ def test_trickle_in_concurrent_group_is_bounded(app: FakeApp, url: str) -> None:
         limits=Limits(request_timeout=0.5),
     )
     assert time.monotonic() - t0 < 1.5
-    assert report.total_score == 0.0
+    assert report.status == "inconclusive"
+    assert report.category("main").errors == 1
 
 
 def test_deeply_nested_json_fails_step_not_run(app: FakeApp, url: str) -> None:

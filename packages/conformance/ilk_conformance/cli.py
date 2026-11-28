@@ -2,6 +2,9 @@
 
 The test token is read only from an environment variable, never from argv, so it
 does not end up in shell history or process listings.
+
+Exit codes: 0 run completed (any score), 2 usage or target error, 3 inconclusive
+(too many transport errors; the platform sends the result to human review).
 """
 
 from __future__ import annotations
@@ -12,9 +15,11 @@ import os
 import sys
 from pathlib import Path
 
-from ilk_conformance.runner import run_suite
+from ilk_conformance.runner import DEFAULT_MAX_ERROR_RATE, run_suite
 from ilk_conformance.safety import TargetRefused
 from ilk_conformance.suite import Suite, SuiteError
+
+EXIT_INCONCLUSIVE = 3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -29,6 +34,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="name of the environment variable holding the test token",
     )
     run.add_argument("--out", required=True, type=Path, help="where to write the report JSON")
+    run.add_argument(
+        "--max-suite-attempts",
+        type=int,
+        default=1,
+        help="run the whole suite again (up to N attempts) if a run is inconclusive",
+    )
+    run.add_argument(
+        "--max-error-rate",
+        type=float,
+        default=DEFAULT_MAX_ERROR_RATE,
+        help="share of scenarios with transport errors above which a run is inconclusive",
+    )
     run.add_argument(
         "--allow-insecure-localhost",
         action="store_true",
@@ -54,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
             args.base_url,
             token=token,
             allow_insecure_localhost=args.allow_insecure_localhost,
+            max_suite_attempts=args.max_suite_attempts,
+            max_error_rate=args.max_error_rate,
         )
     except TargetRefused as exc:
         print(f"error: target refused: {exc}", file=sys.stderr)
@@ -64,4 +83,4 @@ def main(argv: list[str] | None = None) -> int:
     out = {"public_view": report.public_view(), "internal_view": report.internal_view()}
     args.out.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report.public_view(), indent=2, ensure_ascii=False))
-    return 0
+    return 0 if report.status == "completed" else EXIT_INCONCLUSIVE
