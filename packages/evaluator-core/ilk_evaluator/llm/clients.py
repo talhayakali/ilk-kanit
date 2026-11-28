@@ -187,6 +187,10 @@ def urllib_transport(
         return err.code, dict(err.headers.items()), err.read()
 
 
+class _InvalidGeneration(Exception):
+    """The provider rejected its own output as not matching the schema."""
+
+
 def _strip_fences(text: str) -> str:
     m = _FENCE_RE.match(text)
     return m.group(1) if m else text
@@ -245,7 +249,7 @@ class OpenAICompatibleClient:
             }
         else:
             response_format = {"type": "json_object"}
-        return {
+        body: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
@@ -255,6 +259,11 @@ class OpenAICompatibleClient:
             "max_tokens": req.max_output_tokens,
             "response_format": response_format,
         }
+        if self.config.reasoning_effort and "gpt-oss" in self.model:
+            # Reasoning models spend output tokens on thinking; keep it short so the
+            # JSON answer fits in max_tokens.
+            body["reasoning_effort"] = self.config.reasoning_effort
+        return body
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         headers = {"Content-Type": "application/json", "User-Agent": "ilk-evaluator/0.1"}
@@ -270,6 +279,8 @@ class OpenAICompatibleClient:
             raise RateLimitedError(
                 f"{self.config.name}: 429", retry_after_from_headers(resp_headers)
             )
+        if status == 400 and b"json_validate_failed" in payload:
+            raise _InvalidGeneration("provider: output did not match the schema")
         if status >= 400:
             raise LLMTransportError(
                 f"{self.config.name}: HTTP {status}: {payload[:300].decode('utf-8', 'replace')}"
@@ -287,7 +298,11 @@ class OpenAICompatibleClient:
         for attempt in range(1, MAX_INVALID_OUTPUT_RETRIES + 2):
             self.budget.check()
             t0 = time.perf_counter()
-            data = call_with_rate_limit(lambda: self._post(body), sleep=self.sleep)
+            try:
+                data = call_with_rate_limit(lambda: self._post(body), sleep=self.sleep)
+            except _InvalidGeneration as exc:
+                data = {"choices": [{"message": {"content": ""}}], "usage": {}}
+                last_error = str(exc)
             latency_ms = int((time.perf_counter() - t0) * 1000)
             usage = data.get("usage") or {}
             input_tokens = int(usage.get("prompt_tokens") or 0)
@@ -299,10 +314,11 @@ class OpenAICompatibleClient:
             except (KeyError, IndexError, TypeError):
                 raw = ""
             parsed: BaseModel | None = None
-            try:
-                parsed = req.response_schema.model_validate_json(_strip_fences(raw))
-            except ValidationError as exc:
-                last_error = f"{exc.error_count()} validation error(s)"
+            if raw:
+                try:
+                    parsed = req.response_schema.model_validate_json(_strip_fences(raw))
+                except ValidationError as exc:
+                    last_error = f"{exc.error_count()} validation error(s)"
             self.log.write(
                 CallRecord.for_request(
                     req,

@@ -31,6 +31,7 @@ class ProviderConfig:
     model: str
     base_url: str = ""
     json_mode: JsonMode = "json_schema"
+    reasoning_effort: str = ""  # sent only to reasoning models (gpt-oss)
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ def load_settings(env: dict[str, str] | None = None) -> LLMSettings:
             model=str(p.get("model", "")),
             base_url=str(p.get("base_url", "")),
             json_mode=p.get("json_mode", "json_schema"),
+            reasoning_effort=str(p.get("reasoning_effort", "")),
         )
         for name, p in data["providers"].items()
     }

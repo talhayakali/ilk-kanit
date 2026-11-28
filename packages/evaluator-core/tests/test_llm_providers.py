@@ -339,3 +339,38 @@ def test_gemini_402_billing_error_is_not_retried(tmp_path: Path) -> None:
     with pytest.raises(LLMTransportError, match="402"):
         client.generate_structured(request())
     assert calls["n"] == 1 and sleeps == []
+
+
+def test_groq_json_validate_failed_is_invalid_output_not_transport_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Groq answers 400 json_validate_failed when generation did not match the schema
+    (e.g. reasoning used up the token budget); that is invalid output, re-requested."""
+    failed = {
+        "error": {
+            "message": "Failed to validate JSON.",
+            "type": "invalid_request_error",
+            "code": "json_validate_failed",
+            "failed_generation": "",
+        }
+    }
+    t = FakeTransport((400, {}, failed), (200, {}, completion('{"word": "ok", "n": 4}')))
+    client, _ = groq_client(tmp_path, t, monkeypatch)
+    assert client.generate_structured(request()).parsed == Answer(word="ok", n=4)
+    assert len(t.requests) == 2
+    t2 = FakeTransport((400, {}, failed))
+    client2, _ = groq_client(tmp_path, t2, monkeypatch)
+    with pytest.raises(LLMOutputError):
+        client2.generate_structured(request())
+    assert len(t2.requests) == 3
+
+
+def test_reasoning_effort_only_for_gpt_oss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    t = FakeTransport((200, {}, completion('{"word": "ok", "n": 1}')))
+    client, _ = groq_client(tmp_path, t, monkeypatch)
+    client.generate_structured(request())
+    assert t.requests[0]["body"]["reasoning_effort"] == "low"
+    t2 = FakeTransport((200, {}, completion('{"word": "ok", "n": 1}')))
+    client2, _ = groq_client(tmp_path, t2, monkeypatch, ILK_LLM_MODEL="llama-3.3-70b-versatile")
+    client2.generate_structured(request())
+    assert "reasoning_effort" not in t2.requests[0]["body"]

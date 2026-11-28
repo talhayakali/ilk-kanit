@@ -23,6 +23,7 @@ base_url = "https://api.groq.com/openai/v1"
 api_key_env = "GROQ_API_KEY"
 model = "openai/gpt-oss-20b"   # production, non-Google family, json_schema support
 json_mode = "json_schema"
+reasoning_effort = "low"       # gpt-oss only: leave room for the JSON answer
 
 [providers.openrouter]
 kind = "openai_compatible"
