@@ -4,7 +4,7 @@ Public evaluator building blocks for İlk Kanıt. Template-specific prompts, sch
 
 | Module | What it does | ADR |
 |---|---|---|
-| `ilk_evaluator.llm` | Provider-agnostic `LLMClient`; Gemini, Fake and record/replay clients; versioned prompt files; metadata-only call log; budget guard | [0010](../../docs/adr/0010-llm-access-layer.md) |
+| `ilk_evaluator.llm` | Provider-agnostic `LLMClient`; Gemini, OpenAI-compatible (Groq, OpenRouter, Ollama), Fake and record/replay clients; 429 handling; versioned prompt files; metadata-only call log; budget guard | [0010](../../docs/adr/0010-llm-access-layer.md) |
 | `ilk_evaluator.ingest` | Visible-text-only PDF ingestion, hidden-content and injection flags, spotlighting, optional OCR cross-check | [0011](../../docs/adr/0011-visible-text-only-report-ingestion.md) |
 | `ilk_evaluator.claims` | Verbatim-quote verification of LLM-extracted claims | [0012](../../docs/adr/0012-claims-need-verbatim-evidence.md) |
 | `ilk_evaluator.story` | Guard for LLM-written narrative text (no digits, number words, rule terms) | [0013](../../docs/adr/0013-story-generation-guardrails.md) |
@@ -13,13 +13,18 @@ Public evaluator building blocks for İlk Kanıt. Template-specific prompts, sch
 
 | Variable | Meaning |
 |---|---|
-| `GEMINI_API_KEY` | Gemini API key. Never put it in a file or a commit. |
-| `ILK_LLM_MODEL` | Model id; default in `ilk_evaluator/llm/defaults.toml` (a Flash-Lite class model) |
-| `ILK_LLM_BUDGET_USD` | Per-process cost cap (default 1.00) |
+| `ILK_LLM_PROVIDER` | `gemini` (default), `groq`, `openrouter` or `ollama` |
+| `ILK_LLM_MODEL` | Model id; provider defaults in `ilk_evaluator/llm/defaults.toml` (Gemini: a Flash-Lite model; Groq: `openai/gpt-oss-20b`); required for OpenRouter (`...:free` models) and Ollama |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Provider keys. Never put them in a file or a commit. Ollama needs none. |
+| `ILK_LLM_TIER` | `free` (default; every cost estimate is 0) or `paid` |
+| `ILK_LLM_MAX_CALLS` | Per-process call cap (default 300); the budget guard on the free tier |
+| `ILK_LLM_BUDGET_USD` | Per-process cost cap (default 1.00; bites on the paid tier) |
 | `ILK_LLM_LOG` | Call log path (default `var/llm_calls.jsonl`, git-ignored; metadata only) |
 | `ILK_OCR_CHECK` | `1` enables the OCR cross-check |
 
-Real candidate data must only be sent on a paid API tier (ADR 0010).
+LLM calls answered with HTTP 429 are retried at most 3 times, honouring `Retry-After` (also Groq's `x-ratelimit-reset-*`, OpenRouter's `X-RateLimit-Reset` and Gemini's `retryDelay`). This never applies to candidates' servers (ADR 0009).
+
+The project runs on free tiers only. Real candidate data is never sent to the free Gemini tier (ADR 0010).
 
 ## Dependencies and licenses
 

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-28
+- **Amended:** 2026-11-28 (free tiers only; OpenAI-compatible providers; 429 handling)
 
 ## Context
 
@@ -29,3 +30,10 @@ From H3 on, LLMs write story text and extract claims from reports (ADR 0003). We
 - Swapping or adding a provider (e.g. a second model family for synthetic reports in H4) means one new client class.
 - Recorded fixtures must contain synthetic data only, since they include raw model text.
 - Cost and prompt-version history is available for evals (ADR 0006) without storing content.
+
+## Amendment (2026-11-28): free tiers only
+
+- The project uses **no paid API**. Development and synthetic data run on the **Gemini free tier** and the **Groq free plan**. On the free tier (`ILK_LLM_TIER=free`, the default) every cost estimate is recorded as 0; the budget guard stays active through a per-process call cap (`ILK_LLM_MAX_CALLS`).
+- An `OpenAICompatibleClient` serves Groq, OpenRouter and Ollama; provider and model come from `ILK_LLM_PROVIDER` / `ILK_LLM_MODEL`. **Groq is the second model family** (non-Google models), e.g. for synthetic reports in H4.
+- LLM calls answered with HTTP 429 are retried at most 3 times, honouring `Retry-After`; waits over two minutes are not waited out. This applies to LLM providers only; requests to candidates' servers are never retried (ADR 0009).
+- **Real candidate data is never sent to the free Gemini tier.** Before any real data is processed, the chosen provider's terms on training with inputs must be checked and recorded in a new ADR.
