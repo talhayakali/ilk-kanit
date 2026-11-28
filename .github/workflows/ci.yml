@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Docs check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ADRs contain all required sections
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          shopt -s nullglob
+          adrs=(docs/adr/[0-9][0-9][0-9][0-9]-*.md)
+          if [ "${#adrs[@]}" -eq 0 ]; then echo "no ADRs found"; exit 1; fi
+          for f in "${adrs[@]}"; do
+            for pattern in '\*\*Status:\*\*' '\*\*Date:\*\*' '^## Context$' '^## Decision$' \
+                           '^## Alternatives considered$' '^## Consequences$'; do
+              if ! grep -Eq "$pattern" "$f"; then
+                echo "::error file=$f::missing section matching $pattern"
+                status=1
+              fi
+            done
+          done
+          exit $status
+
+      - name: Relative Markdown links resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          while IFS= read -r -d '' f; do
+            dir=$(dirname "$f")
+            while IFS= read -r target; do
+              path="${target%%#*}"
+              [ -z "$path" ] && continue
+              if [ ! -e "$dir/$path" ]; then
+                echo "::error file=$f::broken link: $target"
+                status=1
+              fi
+            done < <(grep -oE '\]\([^)]+\)' "$f" | sed -E 's/^\]\((.*)\)$/\1/' | grep -vE '^(https?:|mailto:|#)' || true)
+          done < <(find . -name '*.md' -not -path './.git/*' -print0)
+          exit $status
