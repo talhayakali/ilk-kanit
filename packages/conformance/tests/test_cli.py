@@ -109,3 +109,26 @@ def test_cli_rejects_bad_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         ]
     )
     assert code == 2
+
+
+def test_cli_bad_token_exits_without_echoing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("T", "SECRET\nX: y")
+    code = main(
+        [
+            "run",
+            "--suite",
+            str(write_suite(tmp_path)),
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--token-env",
+            "T",
+            "--out",
+            str(tmp_path / "r.json"),
+            "--allow-insecure-localhost",
+        ]
+    )
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "SECRET" not in captured.err + captured.out

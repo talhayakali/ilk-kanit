@@ -18,6 +18,7 @@ class Reply:
     body: Any = None  # JSON value, or raw bytes
     headers: dict[str, str] = field(default_factory=dict)
     delay: float = 0.0
+    trickle: float = 0.0  # seconds between single bytes of the raw response
 
 
 @dataclass
@@ -79,6 +80,15 @@ def serve(app: FakeApp) -> Iterator[str]:
                 if isinstance(reply.body, bytes)
                 else (b"" if reply.body is None else json.dumps(reply.body).encode())
             )
+            if reply.trickle:
+                head = f"HTTP/1.0 {reply.status} X\r\nContent-Length: {len(payload)}\r\n\r\n"
+                raw = head.encode() + payload
+                with suppress(OSError):
+                    for i in range(len(raw)):
+                        self.wfile.write(raw[i : i + 1])
+                        self.wfile.flush()
+                        time.sleep(reply.trickle)
+                return
             self.send_response(reply.status)
             for k, v in reply.headers.items():
                 self.send_header(k, v)

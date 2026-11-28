@@ -58,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     except TargetRefused as exc:
         print(f"error: target refused: {exc}", file=sys.stderr)
         return 2
+    except ValueError as exc:  # e.g. malformed token; the message never contains it
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     out = {"public_view": report.public_view(), "internal_view": report.internal_view()}
     args.out.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report.public_view(), indent=2, ensure_ascii=False))

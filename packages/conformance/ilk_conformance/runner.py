@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import re
+import socket
 import ssl
 import threading
 import time
@@ -37,6 +39,7 @@ from ilk_conformance.safety import (
 from ilk_conformance.suite import ConcurrentStep, Expect, HttpRequest, RequestStep, Suite
 
 INTERNAL_BODY_LIMIT = 2048
+_TOKEN_RE = re.compile(r"[\x21-\x7e]+")
 USER_AGENT = "ilk-conformance/0.1"
 
 
@@ -62,7 +65,7 @@ class Response:
     def json(self) -> Any:
         try:
             return json.loads(self.body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise StepFailed("response body is not JSON") from None
 
 
@@ -189,29 +192,26 @@ class _Session:
                 raise _Abort("request_cap")
             self.request_count += n
 
-    def _timeout(self) -> float:
+    def timeout(self) -> float:
+        """Wall-clock allowance for the next request: per-request limit, capped by the suite."""
         remaining = self.deadline - self.clock()
         if remaining <= 0:
             raise _Abort("time_budget")
         return min(self.limits.request_timeout, remaining)
 
-    def connect(self) -> http.client.HTTPConnection:
+    def new_connection(self, timeout: float) -> http.client.HTTPConnection:
+        """Vet the target (SSRF checks) and create an unconnected connection."""
         check_resolved(self.target, self.resolver)
-        timeout = self._timeout()
-        conn: http.client.HTTPConnection
         if self.target.scheme == "https":
-            conn = http.client.HTTPSConnection(
+            return http.client.HTTPSConnection(
                 self.target.host,
                 self.target.port,
                 timeout=timeout,
                 context=ssl.create_default_context(),
             )
-        else:
-            conn = http.client.HTTPConnection(self.target.host, self.target.port, timeout=timeout)
-        conn.connect()
-        return conn
+        return http.client.HTTPConnection(self.target.host, self.target.port, timeout=timeout)
 
-    def send(
+    def exchange(
         self,
         conn: http.client.HTTPConnection,
         req: HttpRequest,
@@ -226,28 +226,65 @@ class _Session:
         if req.uses_token and self.token is not None:
             headers[self.token_header] = self.token
         t0 = time.perf_counter()
-        try:
-            conn.request(req.method, self.target.base_path + path, body=data, headers=headers)
-            resp = conn.getresponse()  # http.client never follows redirects
-            payload = resp.read(self.limits.max_body_bytes + 1)
-        finally:
-            conn.close()
+        conn.request(req.method, self.target.base_path + path, body=data, headers=headers)
+        resp = conn.getresponse()  # http.client never follows redirects
+        payload = resp.read(self.limits.max_body_bytes + 1)
         elapsed = time.perf_counter() - t0
         if len(payload) > self.limits.max_body_bytes:
             return Response(resp.status, payload, "response body too large", elapsed)
         return Response(resp.status, payload, None, elapsed)
 
     def perform(self, req: HttpRequest, path: str, body: Any) -> Response:
+        timeout = self.timeout()
         try:
-            conn = self.connect()
+            conn = self.new_connection(timeout)
         except TargetRefused as exc:
             return Response(None, error=f"target refused: {exc}")
-        except OSError as exc:
-            return Response(None, error=f"connection failed: {exc}")
+        dog = _Watchdog(conn, timeout)
         try:
-            return self.send(conn, req, path, body)
-        except (OSError, http.client.HTTPException) as exc:
-            return Response(None, error=f"request failed: {type(exc).__name__}: {exc}")
+            conn.connect()
+            return self.exchange(conn, req, path, body)
+        except _TRANSPORT_ERRORS as exc:
+            return _transport_failure(exc, dog)
+        finally:
+            dog.cancel()
+            conn.close()
+
+
+_TRANSPORT_ERRORS = (OSError, http.client.HTTPException, ValueError, AttributeError)
+
+
+class _Watchdog:
+    """Closes the connection's socket when the wall-clock allowance runs out.
+
+    Socket timeouts apply to each read separately, so a server trickling one byte at a
+    time could otherwise hold a request (and the whole suite) almost indefinitely.
+    """
+
+    def __init__(self, conn: http.client.HTTPConnection, seconds: float) -> None:
+        self.conn = conn
+        self.fired = False
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self) -> None:
+        self.fired = True
+        sock = self.conn.sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+
+
+def _transport_failure(exc: BaseException, dog: _Watchdog) -> Response:
+    if dog.fired or isinstance(exc, TimeoutError):
+        return Response(None, error="request timed out")
+    return Response(None, error=f"request failed: {type(exc).__name__}: {exc}")
 
 
 def _check_expect(expect: Expect, resp: Response, variables: dict[str, Any]) -> None:
@@ -320,19 +357,32 @@ def _run_concurrent_step(
 
     def one(item: tuple[HttpRequest, str, Any]) -> Response:
         req, path, body = item
+        timeout = session.timeout()
         try:
-            conn = session.connect()
+            conn = session.new_connection(timeout)
         except TargetRefused as exc:
             return Response(None, error=f"target refused: {exc}")
-        except OSError as exc:
-            return Response(None, error=f"connection failed: {exc}")
-        # Release all requests as close together as possible.
-        with contextlib.suppress(threading.BrokenBarrierError):
-            barrier.wait(timeout=2.0)
         try:
-            return session.send(conn, req, path, body)
-        except (OSError, http.client.HTTPException) as exc:
-            return Response(None, error=f"request failed: {exc}")
+            dog = _Watchdog(conn, timeout)
+            try:
+                conn.connect()
+            except _TRANSPORT_ERRORS as exc:
+                return _transport_failure(exc, dog)
+            finally:
+                dog.cancel()
+            # Release all requests as close together as possible.
+            with contextlib.suppress(threading.BrokenBarrierError):
+                barrier.wait(timeout=2.0)
+            remaining = max(0.001, session.deadline - session.clock())
+            dog = _Watchdog(conn, min(timeout, remaining))
+            try:
+                return session.exchange(conn, req, path, body)
+            except _TRANSPORT_ERRORS as exc:
+                return _transport_failure(exc, dog)
+            finally:
+                dog.cancel()
+        finally:
+            conn.close()
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         responses = list(pool.map(one, prepared))
@@ -357,6 +407,9 @@ def run_suite(
     """Run ``suite`` against ``base_url``. Raises ``TargetRefused`` before sending
     anything if the target is not allowed."""
     limits = limits or Limits()
+    if token is not None and not _TOKEN_RE.fullmatch(token):
+        # Never echo the token: it would end up in logs and tracebacks.
+        raise ValueError("test token must be non-empty visible ASCII (no spaces or control chars)")
     target = parse_target(base_url, allow_insecure_localhost=allow_insecure_localhost)
     check_resolved(target, resolver)
     session = _Session(target, token, suite.test_token_header, limits, resolver, clock)

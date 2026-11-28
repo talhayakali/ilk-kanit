@@ -311,3 +311,62 @@ def test_connection_refused_is_step_failure() -> None:
     assert report.total_score == 0.0
     assert report.failures[0].actual is not None
     assert report.failures[0].actual["status"] is None
+
+
+# --- review fixes -------------------------------------------------------------------------
+
+
+def test_trickled_body_is_cut_by_wall_clock_timeout(app: FakeApp, url: str) -> None:
+    app.route("GET", "/drip", Reply(200, {"x": "y" * 30}, trickle=0.05))  # ~3 s in total
+    t0 = time.monotonic()
+    report = run(
+        one_category_suite(scenario("s1", get("/drip", Expect(status=200)))),
+        url,
+        limits=Limits(request_timeout=0.5),
+    )
+    assert time.monotonic() - t0 < 1.5
+    assert report.total_score == 0.0
+    assert "timed out" in report.failures[0].message.lower()
+
+
+def test_trickle_cannot_exceed_suite_budget(app: FakeApp, url: str) -> None:
+    app.route("GET", "/drip", Reply(200, {"x": "y" * 30}, trickle=0.05))
+    scenarios = [scenario(f"s{i}", get("/drip")) for i in range(5)]
+    t0 = time.monotonic()
+    report = run(
+        one_category_suite(*scenarios), url, limits=Limits(request_timeout=5, total_timeout=1.0)
+    )
+    assert time.monotonic() - t0 < 2.5
+    assert report.aborted == "time_budget"
+
+
+def test_trickle_in_concurrent_group_is_bounded(app: FakeApp, url: str) -> None:
+    app.route("GET", "/drip", Reply(200, {"x": "y" * 30}, trickle=0.05))
+    reqs = tuple(HttpRequest("GET", "/drip") for _ in range(4))
+    t0 = time.monotonic()
+    report = run(
+        one_category_suite(Scenario("c", "main", (ConcurrentStep(4, reqs, {"200": 4}),))),
+        url,
+        limits=Limits(request_timeout=0.5),
+    )
+    assert time.monotonic() - t0 < 1.5
+    assert report.total_score == 0.0
+
+
+def test_deeply_nested_json_fails_step_not_run(app: FakeApp, url: str) -> None:
+    app.route("GET", "/deep", Reply(200, b"[" * 200_000))
+    report = single(url, get("/deep", Expect(json_length_at={"/0": 1})))
+    assert report.total_score == 0.0
+    assert "not JSON" in report.failures[0].message
+
+
+@pytest.mark.parametrize("token", ["SECRET\nX: y", "SECRET\r\n", "SECRET\x00"])
+def test_invalid_token_rejected_without_leaking(url: str, token: str) -> None:
+    with pytest.raises(ValueError) as info:
+        run_suite(
+            one_category_suite(scenario("s1", get("/item", uses_token=True))),
+            url,
+            token=token,
+            allow_insecure_localhost=True,
+        )
+    assert "SECRET" not in str(info.value)

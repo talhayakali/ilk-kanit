@@ -8,6 +8,7 @@ Schema in ``schema/suite.schema.json`` describes the same format.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ def load_schema() -> dict[str, Any]:
     return data
 
 
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -147,6 +149,8 @@ class Suite:
         self.validate()
 
     def validate(self) -> None:
+        if not _HEADER_NAME_RE.fullmatch(self.test_token_header):
+            raise SuiteError("test_token_header must be a valid HTTP header name")
         if self.suite_version != SUITE_VERSION:
             raise SuiteError(f"unsupported suite_version {self.suite_version!r}")
         ids = [c.id for c in self.categories]

@@ -71,6 +71,8 @@ def _base(**overrides: Any) -> dict[str, Any]:
         lambda d: d["scenarios"][0]["steps"][0]["expect"].update(status="200"),
         lambda d: d.pop("seed"),
         lambda d: d.update(seed=True),
+        lambda d: d.update(test_token_header="X-Test\nInjected: 1"),
+        lambda d: d.update(test_token_header=""),
         lambda d: d["scenarios"][0].update(steps=[]),
         lambda d: d["categories"].append(dict(d["categories"][0])),  # duplicate category
     ],

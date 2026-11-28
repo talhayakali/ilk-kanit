@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
+IPV6_SITE_LOCAL = ipaddress.IPv6Network("fec0::/10")  # deprecated, but not public
 
 Resolver = Callable[[str, int], list[str]]
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -88,6 +89,8 @@ def is_forbidden_ip(ip: IPAddress) -> bool:
         if mapped is not None:
             return is_forbidden_ip(mapped)
     if isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip in IPV6_SITE_LOCAL:
         return True
     return (
         ip.is_private

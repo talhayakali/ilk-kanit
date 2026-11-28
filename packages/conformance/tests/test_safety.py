@@ -121,6 +121,8 @@ def test_local_flag_allows_only_localhost_names() -> None:
         ("::", True),
         ("ff02::1", True),
         ("198.18.0.1", True),  # benchmarking range, not global
+        ("fec0::1", True),  # deprecated site-local
+        ("feff::1", True),
     ],
 )
 def test_is_forbidden_ip(ip: str, forbidden: bool) -> None:
