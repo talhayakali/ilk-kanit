@@ -90,8 +90,9 @@ class GeminiClient:
                 raise LLMTransportError(f"{key_env} is not set")
             from google import genai
 
-            client = genai.Client(api_key=key)
-            generate = client.models.generate_content
+            # Keep the SDK client alive: it closes its HTTP session when collected.
+            self._sdk_client: Any = genai.Client(api_key=key)
+            generate = self._sdk_client.models.generate_content
         self._generate = generate
 
     def generate_structured(self, req: LLMRequest) -> LLMResponse:

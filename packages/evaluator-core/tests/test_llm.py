@@ -250,3 +250,26 @@ def test_live_gemini_structured_smoke() -> None:
     )
     assert isinstance(resp.parsed, Answer)
     assert resp.input_tokens > 0
+
+
+def test_gemini_keeps_its_sdk_client_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SDK client closes its HTTP session when garbage-collected, so GeminiClient must
+    hold a reference to it (found in the live smoke run)."""
+    import gc
+    import weakref
+
+    from google import genai
+
+    created: list[weakref.ref[Any]] = []
+
+    class DummySdk:
+        def __init__(self, api_key: str) -> None:
+            self.models = SimpleNamespace(generate_content=lambda **kw: None)
+            created.append(weakref.ref(self))
+
+    monkeypatch.setattr(genai, "Client", DummySdk)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    client = GeminiClient(budget=Budget(1))
+    gc.collect()
+    assert created[0]() is not None
+    del client
