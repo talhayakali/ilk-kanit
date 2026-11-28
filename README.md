@@ -36,7 +36,7 @@ ilk-kanit/
 ├── apps/web/                 Next.js + TypeScript + Tailwind
 ├── services/api/             FastAPI
 ├── packages/evaluator-core/  Scoring, rubric engine, judge interface, report sanitizing
-├── packages/conformance/     Black-box HTTP test runner (SSRF-protected)
+├── packages/conformance/     Black-box HTTP test runner (SSRF-protected) — available
 ├── evals/                    Synthetic submission factory and eval reports
 └── docs/adr/                 Architecture decision records
 ```
@@ -49,10 +49,15 @@ ilk-kanit/
 - [0004 No sandbox in MVP; black-box tests](docs/adr/0004-no-sandbox-in-mvp-black-box-tests.md)
 - [0005 No biometrics; video retention](docs/adr/0005-no-biometrics-video-retention.md)
 - [0006 Evaluator gated by synthetic evals](docs/adr/0006-evaluator-gated-by-synthetic-evals.md)
+- [0007 Public runner, private suites](docs/adr/0007-public-runner-private-suites.md)
+- [0008 SSRF and resource limits for black-box testing](docs/adr/0008-ssrf-and-resource-limits.md)
 
 ## CI
 
-This repository has no code yet. CI runs a docs check instead of a placeholder job: every ADR must contain the six required sections (Status, Date, Context, Decision, Alternatives considered, Consequences), and every relative link in Markdown files must point to an existing file. Python and TypeScript jobs are added when code arrives.
+Two jobs:
+
+- **Docs check:** every ADR must contain the six required sections (Status, Date, Context, Decision, Alternatives considered, Consequences), and every relative link in Markdown files must point to an existing file.
+- **Conformance package:** `ruff check`, `ruff format --check`, `mypy --strict` and `pytest` for `packages/conformance` on Python 3.12 and 3.13.
 
 ## License
 

@@ -9,8 +9,9 @@
 
 ## Commands
 
-- No code yet. CI (`.github/workflows/ci.yml`) checks ADR sections and relative Markdown links.
-- When Python packages arrive: `uv run ruff check .`, `uv run mypy --strict`, `uv run pytest -q`.
+- Conformance runner (`packages/conformance`, run inside that folder): `uv sync`, `uv run pytest -q`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy --strict`.
+- CI (`.github/workflows/ci.yml`) also checks ADR sections and relative Markdown links.
+- The runner must stay template-agnostic and standard-library only at runtime (ADR 0007, 0008).
 
 ## Conventions
 
