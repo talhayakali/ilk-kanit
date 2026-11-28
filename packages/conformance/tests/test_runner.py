@@ -380,3 +380,10 @@ def test_invalid_token_rejected_without_leaking(url: str, token: str) -> None:
             allow_insecure_localhost=True,
         )
     assert "SECRET" not in str(info.value)
+
+
+def test_report_records_target_url(url: str) -> None:
+    report = single(url, get("/item", Expect(status=200)))
+    assert report.target == url
+    assert report.internal_view()["target"] == url
+    assert "target" not in report.public_view()

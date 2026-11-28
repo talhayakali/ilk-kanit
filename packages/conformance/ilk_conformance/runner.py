@@ -135,6 +135,7 @@ class Report:
     aborted: str | None = None
     max_error_rate: float = DEFAULT_MAX_ERROR_RATE
     attempts: int = 1
+    target: str = ""  # base URL the run was made against (internal only)
 
     @property
     def scenario_count(self) -> int:
@@ -196,6 +197,7 @@ class Report:
         return {
             **self.public_view(),
             "attempts": self.attempts,
+            "target": self.target,
             "aborted": self.aborted,
             "request_count": self.request_count,
             "error_rate": round(self.error_rate, 4),
@@ -588,6 +590,7 @@ def run_suite(
     for attempt in range(1, max_suite_attempts + 1):
         report = _run_once(suite, pinned, token, limits, context, clock, max_error_rate)
         report.attempts = attempt
+        report.target = base_url
         if report.status == "completed":
             break
     if report is None:  # unreachable: at least one attempt runs
