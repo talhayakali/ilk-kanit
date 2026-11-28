@@ -318,3 +318,24 @@ def test_live_groq_structured_smoke() -> None:
     client = OpenAICompatibleClient(settings=load_settings({"ILK_LLM_PROVIDER": "groq"}))
     resp = client.generate_structured(request("Return the word 'merhaba' and the number 7."))
     assert isinstance(resp.parsed, Answer) and resp.cost_usd_estimate == 0.0
+
+
+def test_gemini_402_billing_error_is_not_retried(tmp_path: Path) -> None:
+    """A billing error (402 RESOURCE_EXHAUSTED, e.g. depleted prepay credits) must fail
+    fast instead of being waited out like a 429 (found in the live smoke run)."""
+    calls = {"n": 0}
+
+    class FakeApiError(Exception):
+        code = 402
+
+    def generate(**kw: Any) -> Any:
+        calls["n"] += 1
+        raise FakeApiError("402 RESOURCE_EXHAUSTED. {'message': 'credits are depleted'}")
+
+    settings = load_settings({"ILK_LLM_LOG": str(tmp_path / "c.jsonl")})
+    client = GeminiClient(settings=settings, budget=Budget(1), generate=generate)
+    sleeps: list[float] = []
+    client.sleep = sleeps.append
+    with pytest.raises(LLMTransportError, match="402"):
+        client.generate_structured(request())
+    assert calls["n"] == 1 and sleeps == []

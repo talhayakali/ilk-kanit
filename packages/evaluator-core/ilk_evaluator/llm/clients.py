@@ -112,7 +112,7 @@ class GeminiClient:
             try:
                 return self._generate(model=self.model, contents=req.user, config=config)
             except Exception as exc:  # SDK/network errors
-                if getattr(exc, "code", None) == 429 or "RESOURCE_EXHAUSTED" in str(exc):
+                if getattr(exc, "code", None) == 429:
                     raise RateLimitedError("gemini: 429", _gemini_retry_delay(exc)) from exc
                 raise LLMTransportError(f"{type(exc).__name__}: {exc}") from exc
 
