@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-28
+- **Amended:** 2026-11-28 (see 0009)
 
 ## Context
 
@@ -29,7 +30,7 @@ Software prototypes must be verified by the platform, not just described. Runnin
 
 - Candidates must deploy their API publicly; deployment becomes part of the task.
 - Clock control for tests needs a test-only endpoint guarded by a platform-issued token.
-- Network flakiness can affect results; the runner retries transport errors only, never assertion failures.
+- Network flakiness can affect results; the runner retries transport errors only, never assertion failures. *Superseded by ADR 0009 (2026-11-28): the runner performs no step-level retries.*
 - Code internals are not inspected directly; the report and the defense cover them.
 
 See also: [ADR 0007](0007-public-runner-private-suites.md), [ADR 0008](0008-ssrf-and-resource-limits.md).

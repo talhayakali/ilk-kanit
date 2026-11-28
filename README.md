@@ -51,6 +51,7 @@ ilk-kanit/
 - [0006 Evaluator gated by synthetic evals](docs/adr/0006-evaluator-gated-by-synthetic-evals.md)
 - [0007 Public runner, private suites](docs/adr/0007-public-runner-private-suites.md)
 - [0008 SSRF and resource limits for black-box testing](docs/adr/0008-ssrf-and-resource-limits.md)
+- [0009 No step-level retries; inconclusive runs](docs/adr/0009-no-step-level-retries-inconclusive-runs.md)
 
 ## CI
 
