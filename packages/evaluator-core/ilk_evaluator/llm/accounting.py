@@ -17,10 +17,15 @@ from ilk_evaluator.llm.types import BudgetExceededError, LLMRequest
 
 @dataclass
 class Budget:
-    """Process-wide spending cap in USD. Thread-safe."""
+    """Process-wide cap on spending (USD) and on the number of calls. Thread-safe.
+
+    On the free tier every cost is 0, so the call cap is what stops runaway loops.
+    """
 
     limit_usd: float
+    max_calls: int | None = None
     spent_usd: float = 0.0
+    calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def check(self) -> None:
@@ -29,10 +34,13 @@ class Budget:
                 raise BudgetExceededError(
                     f"LLM budget exhausted: spent ${self.spent_usd:.4f} of ${self.limit_usd:.2f}"
                 )
+            if self.max_calls is not None and self.calls >= self.max_calls:
+                raise BudgetExceededError(f"LLM call cap reached: {self.calls} calls")
 
     def charge(self, cost_usd: float) -> None:
         with self._lock:
             self.spent_usd += cost_usd
+            self.calls += 1
 
 
 @dataclass(frozen=True)

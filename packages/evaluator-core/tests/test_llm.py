@@ -139,8 +139,10 @@ class ScriptedGenerate:
         return fake_result(self.texts[min(len(self.calls) - 1, len(self.texts) - 1)])
 
 
-def gemini(tmp_path: Path, gen: ScriptedGenerate, budget: float = 1.0) -> GeminiClient:
-    settings = load_settings({"ILK_LLM_LOG": str(tmp_path / "calls.jsonl")})
+def gemini(
+    tmp_path: Path, gen: ScriptedGenerate, budget: float = 1.0, tier: str = "paid"
+) -> GeminiClient:
+    settings = load_settings({"ILK_LLM_LOG": str(tmp_path / "calls.jsonl"), "ILK_LLM_TIER": tier})
     return GeminiClient(
         settings=settings,
         budget=Budget(budget),

@@ -1,13 +1,44 @@
-# Defaults for the LLM layer. Override the model with ILK_LLM_MODEL.
-# Prices: USD per 1M tokens, paid tier, from Google's model page (checked 2026-11-28).
-# Output price includes thinking tokens.
+# Defaults for the LLM layer. Environment overrides:
+#   ILK_LLM_PROVIDER (gemini | groq | openrouter | ollama), ILK_LLM_MODEL,
+#   ILK_LLM_TIER (free | paid), ILK_LLM_BUDGET_USD, ILK_LLM_MAX_CALLS, ILK_LLM_LOG.
+# This project runs on free tiers only (ADR 0010): on the free tier every cost
+# estimate is recorded as 0, and the call cap keeps the budget guard meaningful.
 
 [llm]
-model = "gemini-3.1-flash-lite"
-budget_usd = 1.00          # per process; override with ILK_LLM_BUDGET_USD
+provider = "gemini"
+tier = "free"
+budget_usd = 1.00          # per process (only bites on the paid tier)
+max_calls = 300            # per process, any tier
 max_output_tokens = 4096   # hard cap per call; requests above it are refused
 log_path = "var/llm_calls.jsonl"
 
+[providers.gemini]
+kind = "gemini"
+api_key_env = "GEMINI_API_KEY"
+model = "gemini-3.1-flash-lite"
+
+[providers.groq]
+kind = "openai_compatible"
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+model = "openai/gpt-oss-20b"   # production, non-Google family, json_schema support
+json_mode = "json_schema"
+
+[providers.openrouter]
+kind = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = ""                     # set ILK_LLM_MODEL; free models end with ":free"
+json_mode = "json_schema"
+
+[providers.ollama]
+kind = "openai_compatible"
+base_url = "http://localhost:11434/v1"
+api_key_env = ""               # local, no key
+model = ""                     # set ILK_LLM_MODEL to a pulled model
+json_mode = "json_schema"
+
+# Paid-tier prices, USD per 1M tokens (used only when ILK_LLM_TIER=paid).
 [pricing."gemini-3.1-flash-lite"]
 input_per_mtok = 0.25
 output_per_mtok = 1.50
@@ -16,7 +47,7 @@ output_per_mtok = 1.50
 input_per_mtok = 0.30
 output_per_mtok = 2.50
 
-# Used for models not listed above, so estimates err on the expensive side.
+# Used for models not listed above, so paid-tier estimates err on the expensive side.
 [pricing.unknown]
 input_per_mtok = 2.00
 output_per_mtok = 12.00
