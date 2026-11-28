@@ -8,18 +8,19 @@ permissions:
   contents: read
 
 jobs:
-  conformance:
-    name: Conformance runner (Python ${{ matrix.python-version }})
+  python:
+    name: ${{ matrix.package }} (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
+        package: ["conformance", "evaluator-core"]
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     defaults:
       run:
-        working-directory: packages/conformance
+        working-directory: packages/${{ matrix.package }}
     steps:
       - uses: actions/checkout@v4
 
@@ -80,5 +81,5 @@ jobs:
                 status=1
               fi
             done < <(grep -oE '\]\([^)]+\)' "$f" | sed -E 's/^\]\((.*)\)$/\1/' | grep -vE '^(https?:|mailto:|#)' || true)
-          done < <(find . -name '*.md' -not -path './.git/*' -print0)
+          done < <(find . -name '*.md' -not -path './.git/*' -not -path '*/.venv/*' -not -path '*/node_modules/*' -print0)
           exit $status

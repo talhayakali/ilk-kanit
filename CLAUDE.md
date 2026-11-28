@@ -9,7 +9,9 @@
 
 ## Commands
 
-- Conformance runner (`packages/conformance`, run inside that folder): `uv sync`, `uv run pytest -q`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy --strict`.
+- Python packages (`packages/conformance`, `packages/evaluator-core`; run inside each folder): `uv sync`, `uv run pytest -q`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy --strict`.
+- LLM tests never hit the network by default; real-API tests are `@pytest.mark.live` (`uv run pytest -m live`, needs `GEMINI_API_KEY` in the environment). Never write keys to files.
+- Only synthetic data in this repo and in recorded LLM fixtures; prompts live in versioned files (`prompts/<id>/v<N>.md`).
 - CI (`.github/workflows/ci.yml`) also checks ADR sections and relative Markdown links.
 - The runner must stay template-agnostic and standard-library only at runtime (ADR 0007, 0008).
 

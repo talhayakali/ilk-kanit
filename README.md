@@ -35,7 +35,7 @@ Planned structure (most directories arrive in later phases):
 ilk-kanit/
 ├── apps/web/                 Next.js + TypeScript + Tailwind
 ├── services/api/             FastAPI
-├── packages/evaluator-core/  Scoring, rubric engine, judge interface, report sanitizing
+├── packages/evaluator-core/  LLM layer, report ingestion, story guard, claim checks — available
 ├── packages/conformance/     Black-box HTTP test runner (SSRF-protected) — available
 ├── evals/                    Synthetic submission factory and eval reports
 └── docs/adr/                 Architecture decision records
@@ -52,13 +52,17 @@ ilk-kanit/
 - [0007 Public runner, private suites](docs/adr/0007-public-runner-private-suites.md)
 - [0008 SSRF and resource limits for black-box testing](docs/adr/0008-ssrf-and-resource-limits.md)
 - [0009 No step-level retries; inconclusive runs](docs/adr/0009-no-step-level-retries-inconclusive-runs.md)
+- [0010 LLM access layer](docs/adr/0010-llm-access-layer.md)
+- [0011 Visible-text-only report ingestion](docs/adr/0011-visible-text-only-report-ingestion.md)
+- [0012 Claims need verbatim evidence](docs/adr/0012-claims-need-verbatim-evidence.md)
+- [0013 Story generation guardrails](docs/adr/0013-story-generation-guardrails.md)
 
 ## CI
 
-Two jobs:
+Jobs:
 
 - **Docs check:** every ADR must contain the six required sections (Status, Date, Context, Decision, Alternatives considered, Consequences), and every relative link in Markdown files must point to an existing file.
-- **Conformance package:** `ruff check`, `ruff format --check`, `mypy --strict` and `pytest` for `packages/conformance` on Python 3.12 and 3.13.
+- **Python packages:** `ruff check`, `ruff format --check`, `mypy --strict` and `pytest` for `packages/conformance` and `packages/evaluator-core` on Python 3.12 and 3.13. Tests never call a real LLM in CI (`live` tests are opt-in).
 
 ## License
 
