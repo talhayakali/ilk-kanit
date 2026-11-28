@@ -402,3 +402,35 @@ def test_reasoning_effort_only_for_gpt_oss(tmp_path: Path, monkeypatch: pytest.M
     client2, _ = groq_client(tmp_path, t2, monkeypatch, ILK_LLM_MODEL="llama-3.3-70b-versatile")
     client2.generate_structured(request())
     assert "reasoning_effort" not in t2.requests[0]["body"]
+
+
+def test_groq_429_mentioning_billing_page_is_a_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Groq's TPM 429 links to its billing page; it is still a rate limit (found live)."""
+    body = {
+        "error": {
+            "message": "Rate limit reached for model on tokens per minute (TPM): Limit 8000. "
+            "Please try again in 8.39s. Need more tokens? Upgrade to Dev Tier today at "
+            "https://console.groq.com/settings/billing",
+            "type": "tokens",
+            "code": "rate_limit_exceeded",
+        }
+    }
+    t = FakeTransport(
+        (429, {"retry-after": "9"}, body), (200, {}, completion('{"word": "ok", "n": 1}'))
+    )
+    client, sleeps = groq_client(tmp_path, t, monkeypatch)
+    assert client.generate_structured(request()).parsed == Answer(word="ok", n=1)
+    assert sleeps == [9.0]
+
+
+def test_openai_insufficient_quota_429_is_billing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}
+    t = FakeTransport((429, {}, body))
+    client, sleeps = groq_client(tmp_path, t, monkeypatch)
+    with pytest.raises(BillingRequiredError):
+        client.generate_structured(request())
+    assert sleeps == []
