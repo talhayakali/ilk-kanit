@@ -17,6 +17,7 @@ dev = [
     "ruff>=0.5",
     "jsonschema>=4.20",
     "types-jsonschema>=4.20",
+    "trustme>=1.1",
 ]
 
 [build-system]

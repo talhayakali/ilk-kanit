@@ -7,9 +7,9 @@ import pytest
 from ilk_conformance.runner import run_suite
 from ilk_conformance.safety import (
     TargetRefused,
-    check_resolved,
     is_forbidden_ip,
     parse_target,
+    resolve_and_pin,
 )
 from ilk_conformance.suite import Expect
 from tests.helpers import get, one_category_suite, scenario
@@ -72,15 +72,15 @@ def test_https_443_public_is_accepted() -> None:
         "/api",
         False,
     )
-    assert check_resolved(t, public_resolver) == ["93.184.216.34"]
+    assert resolve_and_pin(t, public_resolver).ip == "93.184.216.34"
 
 
 def test_any_forbidden_resolved_address_refuses() -> None:
     t = parse_target("https://sneaky.example")
     with pytest.raises(TargetRefused):
-        check_resolved(t, lambda h, p: ["93.184.216.34", "10.0.0.5"])
+        resolve_and_pin(t, lambda h, p: ["93.184.216.34", "10.0.0.5"])
     with pytest.raises(TargetRefused):
-        check_resolved(t, lambda h, p: ["2606:4700::1111", "::1"])
+        resolve_and_pin(t, lambda h, p: ["2606:4700::1111", "::1"])
 
 
 def test_resolution_failure_refuses() -> None:
@@ -90,9 +90,9 @@ def test_resolution_failure_refuses() -> None:
         raise OSError("nxdomain")
 
     with pytest.raises(TargetRefused):
-        check_resolved(t, boom)
+        resolve_and_pin(t, boom)
     with pytest.raises(TargetRefused):
-        check_resolved(t, lambda h, p: [])
+        resolve_and_pin(t, lambda h, p: [])
 
 
 def test_local_flag_allows_only_localhost_names() -> None:
@@ -105,7 +105,7 @@ def test_local_flag_allows_only_localhost_names() -> None:
     # The flag never unlocks private non-loopback addresses for a local name.
     t = parse_target("http://localhost:1234", allow_insecure_localhost=True)
     with pytest.raises(TargetRefused):
-        check_resolved(t, lambda h, p: ["10.0.0.1"])
+        resolve_and_pin(t, lambda h, p: ["10.0.0.1"])
 
 
 @pytest.mark.parametrize(

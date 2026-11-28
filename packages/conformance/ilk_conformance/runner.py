@@ -29,14 +29,18 @@ from ilk_conformance.jsonvalue import (
 )
 from ilk_conformance.safety import (
     Limits,
+    PinnedTarget,
     Resolver,
-    Target,
-    TargetRefused,
-    check_resolved,
     parse_target,
+    resolve_and_pin,
     system_resolver,
 )
 from ilk_conformance.suite import ConcurrentStep, Expect, HttpRequest, RequestStep, Suite
+from ilk_conformance.transport import (
+    PinnedHTTPConnection,
+    PinnedHTTPSConnection,
+    default_ssl_context,
+)
 
 INTERNAL_BODY_LIMIT = 2048
 _TOKEN_RE = re.compile(r"[\x21-\x7e]+")
@@ -166,18 +170,19 @@ def _truncate(body: bytes) -> str:
 class _Session:
     def __init__(
         self,
-        target: Target,
+        pinned: PinnedTarget,
         token: str | None,
         token_header: str,
         limits: Limits,
-        resolver: Resolver,
+        ssl_context: ssl.SSLContext,
         clock: Callable[[], float],
     ) -> None:
-        self.target = target
+        self.pinned = pinned
+        self.target = pinned.target
         self.token = token
         self.token_header = token_header
         self.limits = limits
-        self.resolver = resolver
+        self.ssl_context = ssl_context
         self.clock = clock
         self.started = clock()
         self.deadline = self.started + limits.total_timeout
@@ -200,16 +205,18 @@ class _Session:
         return min(self.limits.request_timeout, remaining)
 
     def new_connection(self, timeout: float) -> http.client.HTTPConnection:
-        """Vet the target (SSRF checks) and create an unconnected connection."""
-        check_resolved(self.target, self.resolver)
+        """An unconnected connection to the pinned IP (no DNS lookup here)."""
         if self.target.scheme == "https":
-            return http.client.HTTPSConnection(
+            return PinnedHTTPSConnection(
                 self.target.host,
                 self.target.port,
+                pinned_ip=self.pinned.ip,
                 timeout=timeout,
-                context=ssl.create_default_context(),
+                context=self.ssl_context,
             )
-        return http.client.HTTPConnection(self.target.host, self.target.port, timeout=timeout)
+        return PinnedHTTPConnection(
+            self.target.host, self.target.port, pinned_ip=self.pinned.ip, timeout=timeout
+        )
 
     def exchange(
         self,
@@ -236,10 +243,7 @@ class _Session:
 
     def perform(self, req: HttpRequest, path: str, body: Any) -> Response:
         timeout = self.timeout()
-        try:
-            conn = self.new_connection(timeout)
-        except TargetRefused as exc:
-            return Response(None, error=f"target refused: {exc}")
+        conn = self.new_connection(timeout)
         dog = _Watchdog(conn, timeout)
         try:
             conn.connect()
@@ -358,10 +362,7 @@ def _run_concurrent_step(
     def one(item: tuple[HttpRequest, str, Any]) -> Response:
         req, path, body = item
         timeout = session.timeout()
-        try:
-            conn = session.new_connection(timeout)
-        except TargetRefused as exc:
-            return Response(None, error=f"target refused: {exc}")
+        conn = session.new_connection(timeout)
         try:
             dog = _Watchdog(conn, timeout)
             try:
@@ -402,17 +403,23 @@ def run_suite(
     limits: Limits | None = None,
     allow_insecure_localhost: bool = False,
     resolver: Resolver = system_resolver,
+    ssl_context: ssl.SSLContext | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> Report:
-    """Run ``suite`` against ``base_url``. Raises ``TargetRefused`` before sending
-    anything if the target is not allowed."""
+    """Run ``suite`` against ``base_url``.
+
+    The host is resolved exactly once; every address is vetted and one is pinned for
+    the whole run (ADR 0008). Raises ``TargetRefused`` before sending anything if the
+    target is not allowed. ``resolver`` and ``ssl_context`` are injectable for tests.
+    """
     limits = limits or Limits()
     if token is not None and not _TOKEN_RE.fullmatch(token):
         # Never echo the token: it would end up in logs and tracebacks.
         raise ValueError("test token must be non-empty visible ASCII (no spaces or control chars)")
     target = parse_target(base_url, allow_insecure_localhost=allow_insecure_localhost)
-    check_resolved(target, resolver)
-    session = _Session(target, token, suite.test_token_header, limits, resolver, clock)
+    pinned = resolve_and_pin(target, resolver)
+    context = ssl_context or default_ssl_context()
+    session = _Session(pinned, token, suite.test_token_header, limits, context, clock)
     results = {c.id: CategoryResult(c.id, c.weight, c.critical) for c in suite.categories}
     report = Report(suite.template_id, suite.template_version, list(results.values()))
 
