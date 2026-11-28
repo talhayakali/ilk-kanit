@@ -23,6 +23,7 @@ from ilk_evaluator.llm.ratelimit import (
     retry_after_from_headers,
 )
 from ilk_evaluator.llm.types import (
+    BillingRequiredError,
     BudgetExceededError,
     LLMClient,
     LLMOutputError,
@@ -34,6 +35,28 @@ from ilk_evaluator.llm.types import (
 
 API_KEY_ENV = "GEMINI_API_KEY"
 MAX_INVALID_OUTPUT_RETRIES = 2
+
+_BILLING_MARKERS = (
+    "billing",
+    "prepayment",
+    "prepay",
+    "credits are depleted",
+    "insufficient credits",
+    "insufficient_quota",
+    "payment required",
+)
+
+
+def is_billing_error(status: int | None, text: str) -> bool:
+    """402, or any client error whose message is about billing / prepaid credits."""
+    if status == 402:
+        return True
+    return (
+        status is not None
+        and 400 <= status < 500
+        and any(m in text.lower() for m in _BILLING_MARKERS)
+    )
+
 
 _default_budget: Budget | None = None
 _default_budget_lock = threading.Lock()
@@ -112,7 +135,10 @@ class GeminiClient:
             try:
                 return self._generate(model=self.model, contents=req.user, config=config)
             except Exception as exc:  # SDK/network errors
-                if getattr(exc, "code", None) == 429:
+                code = getattr(exc, "code", None)
+                if is_billing_error(code if isinstance(code, int) else None, str(exc)):
+                    raise BillingRequiredError("gemini", str(exc)) from exc
+                if code == 429:
                     raise RateLimitedError("gemini: 429", _gemini_retry_delay(exc)) from exc
                 raise LLMTransportError(f"{type(exc).__name__}: {exc}") from exc
 
@@ -275,6 +301,9 @@ class OpenAICompatibleClient:
             status, resp_headers, payload = self.transport(url, headers, data, HTTP_TIMEOUT)
         except OSError as exc:
             raise LLMTransportError(f"{self.config.name}: {type(exc).__name__}: {exc}") from exc
+        text = payload[:2000].decode("utf-8", "replace")
+        if is_billing_error(status, text):
+            raise BillingRequiredError(self.config.name, f"HTTP {status}: {text}")
         if status == 429:
             raise RateLimitedError(
                 f"{self.config.name}: 429", retry_after_from_headers(resp_headers)

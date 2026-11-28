@@ -29,6 +29,22 @@ class LLMTransportError(LLMError):
     """The provider could not be reached or returned an error."""
 
 
+class BillingRequiredError(Exception):
+    """The provider wants payment (HTTP 402, billing or prepaid-credit errors).
+
+    Deliberately NOT an ``LLMError``: callers that fall back on LLM errors (e.g. story
+    generation) must not hide it. Never retried; the run stops and the user is told the
+    key is not on the free tier (ADR 0010: this project uses free tiers only).
+    """
+
+    def __init__(self, provider: str, detail: str) -> None:
+        super().__init__(
+            f"{provider}: this key is not on the free tier "
+            f"(bu anahtar ücretsiz katmanda değil): {detail[:300]}"
+        )
+        self.provider = provider
+
+
 class ReplayMissError(LLMError):
     """Replay mode found no recording for this request."""
 

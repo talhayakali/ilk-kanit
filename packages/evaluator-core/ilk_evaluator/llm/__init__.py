@@ -13,6 +13,7 @@ from ilk_evaluator.llm.config import LLMSettings, Pricing, ProviderConfig, load_
 from ilk_evaluator.llm.prompts import Prompt, latest_version, load_prompt
 from ilk_evaluator.llm.ratelimit import RateLimitedError, call_with_rate_limit
 from ilk_evaluator.llm.types import (
+    BillingRequiredError,
     BudgetExceededError,
     LLMClient,
     LLMError,
@@ -24,6 +25,7 @@ from ilk_evaluator.llm.types import (
 )
 
 __all__ = [
+    "BillingRequiredError",
     "Budget",
     "BudgetExceededError",
     "CallLog",

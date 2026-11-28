@@ -12,6 +12,7 @@ import pytest
 from pydantic import BaseModel
 
 from ilk_evaluator.llm import (
+    BillingRequiredError,
     Budget,
     BudgetExceededError,
     CallLog,
@@ -320,9 +321,9 @@ def test_live_groq_structured_smoke() -> None:
     assert isinstance(resp.parsed, Answer) and resp.cost_usd_estimate == 0.0
 
 
-def test_gemini_402_billing_error_is_not_retried(tmp_path: Path) -> None:
-    """A billing error (402 RESOURCE_EXHAUSTED, e.g. depleted prepay credits) must fail
-    fast instead of being waited out like a 429 (found in the live smoke run)."""
+def test_gemini_402_billing_error_stops_with_billing_required(tmp_path: Path) -> None:
+    """A billing error (402 / depleted prepay credits) must stop immediately with
+    BillingRequiredError, never be retried (found in the live smoke run)."""
     calls = {"n": 0}
 
     class FakeApiError(Exception):
@@ -330,15 +331,42 @@ def test_gemini_402_billing_error_is_not_retried(tmp_path: Path) -> None:
 
     def generate(**kw: Any) -> Any:
         calls["n"] += 1
-        raise FakeApiError("402 RESOURCE_EXHAUSTED. {'message': 'credits are depleted'}")
+        raise FakeApiError(
+            "402 RESOURCE_EXHAUSTED. {'message': 'Your prepayment credits are depleted.'}"
+        )
 
     settings = load_settings({"ILK_LLM_LOG": str(tmp_path / "c.jsonl")})
     client = GeminiClient(settings=settings, budget=Budget(1), generate=generate)
     sleeps: list[float] = []
     client.sleep = sleeps.append
-    with pytest.raises(LLMTransportError, match="402"):
+    with pytest.raises(BillingRequiredError, match="ücretsiz katmanda değil"):
         client.generate_structured(request())
     assert calls["n"] == 1 and sleeps == []
+
+
+@pytest.mark.parametrize(
+    ("status", "payload"),
+    [
+        (402, {"error": {"message": "Payment required"}}),
+        (400, {"error": {"message": "Billing is not enabled for this project", "code": "billing"}}),
+        (403, {"error": {"message": "Insufficient credits; please add a prepayment"}}),
+    ],
+)
+def test_openai_compatible_billing_errors_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, payload: dict[str, Any]
+) -> None:
+    t = FakeTransport((status, {}, payload))
+    client, sleeps = groq_client(tmp_path, t, monkeypatch)
+    with pytest.raises(BillingRequiredError, match="free tier"):
+        client.generate_structured(request())
+    assert len(t.requests) == 1 and sleeps == []
+
+
+def test_billing_error_is_not_a_swallowable_llm_error() -> None:
+    # Callers that fall back on LLMError (e.g. story generation) must not hide it.
+    from ilk_evaluator.llm import LLMError
+
+    assert not issubclass(BillingRequiredError, LLMError)
 
 
 def test_groq_json_validate_failed_is_invalid_output_not_transport_error(
